@@ -72,7 +72,32 @@ targets:
         SWIFT_VERSION: "5.0"
         MACOSX_DEPLOYMENT_TARGET: "13.0"
         CODE_SIGN_STYLE: Automatic
+  # Logic only, with no host app: a hosted bundle would launch AppDelegate,
+  # which touches login items, the MCP registration and the real databases.
+  IDOTaskMasterTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Tests
+      - path: IDOTaskMaster/Core/Connections
+      - path: IDOTaskMaster/Core/ProviderProtocol.swift
+      - path: IDOTaskMaster/Providers/ConnectionsProvider.swift
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.idotaskmaster.tests
 schemes:
+  IDOTaskMasterTests:
+    build:
+      targets:
+        IDOTaskMasterTests: [test]
+    test:
+      config: Debug
+      targets:
+        - IDOTaskMasterTests
   IDOTaskMaster:
     build:
       targets:
