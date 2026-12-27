@@ -849,6 +849,12 @@ actor HistoryStore {
             throw HistoryStoreError.openFailed(message)
         }
 
+        // The GUI app and any number of MCP server processes open this same
+        // file, so wait briefly for another process's lock instead of
+        // failing at once with SQLITE_BUSY. Set first, so it also covers
+        // the pragma and schema statements below.
+        sqlite3_busy_timeout(db, 3000)
+
         // WAL + NORMAL synchronous: a background history recorder should
         // survive a crash without corrupting the file, but doesn't need
         // every single write `fsync`ed at FULL durability the way a
