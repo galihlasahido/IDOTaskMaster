@@ -193,7 +193,8 @@ final class ConnectionWatcher: ObservableObject {
             for (index, (item, _)) in ready.enumerated() where !item.connection.isInbound && !item.wasAlreadyOpen {
                 if let winner = winners[index] {
                     notifyIfWanted(winner, app: item.app, connection: observed[index])
-                } else if asksAboutNewHosts, isNewHost[index], !item.connection.isLocalNetwork, let process = item.process {
+                } else if asksAboutNewHosts, isNewHost[index], !item.connection.isLocalNetwork,
+                          !Self.isSystemService(item.app), let process = item.process {
                     ask(about: observed[index], app: item.app, process: process, seenAt: item.connection.seenAt)
                 }
             }
@@ -279,6 +280,17 @@ final class ConnectionWatcher: ObservableObject {
     }
 
     // MARK: - Asking
+
+    /// macOS's own background services reach new hosts all day and aren't
+    /// something a user can judge, so they are recorded but not asked
+    /// about. Command line tools such as `curl` are: anything can run them.
+    private static func isSystemService(_ app: AppIdentity) -> Bool {
+        guard app.trust == .apple, let path = app.path else { return false }
+        guard !path.hasPrefix("/usr/bin/"), !path.hasPrefix("/bin/") else { return false }
+        return !NSWorkspace.shared.runningApplications.contains {
+            $0.activationPolicy == .regular && $0.bundleIdentifier.map { "apple/\($0)" } == app.key
+        }
+    }
 
     private func ask(about connection: ObservedConnection, app: AppIdentity, process: AppIdentityResolver.Process, seenAt: Date) {
         // One prompt per app: opening a web page can reach dozens of hosts.

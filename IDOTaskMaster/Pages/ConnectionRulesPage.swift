@@ -96,7 +96,7 @@ struct ConnectionRulesPage: View {
             Spacer()
             if watcher.isRecording {
                 Toggle("Ask about new hosts", isOn: $watcher.asksAboutNewHosts)
-                    .help("Show a panel when an app connects to a host it hasn\u{2019}t used before and no rule matches")
+                    .help("Show a panel when an app connects to a host it hasn\u{2019}t used before and no rule matches. Skips macOS background services.")
             } else {
                 Button("Record Connections") { watcher.setRecording(true) }
             }
