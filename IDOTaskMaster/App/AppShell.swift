@@ -54,6 +54,7 @@ struct AppShell: View {
     /// `.onChange` below for why clicking a fired alert's notification
     /// needs a way to reach this view's own private `selection` state.
     @EnvironmentObject private var alertsEngine: AlertsEngine
+    @EnvironmentObject private var connectionWatcher: ConnectionWatcher
     /// Set by the palette's `onSelectProcess` when the user jumps
     /// straight to a process (PLAN.md §4 M10's "jump to any page or
     /// process by name/PID"): `selection` switches to `.processes` in the
@@ -67,6 +68,9 @@ struct AppShell: View {
     var body: some View {
         NavigationSplitView {
             sidebar
+                // Wide enough to tell "Connection History" from
+                // "Connection Rules".
+                .navigationSplitViewColumnWidth(min: 195, ideal: 205)
         } detail: {
             VStack(spacing: 0) {
                 detail
@@ -116,6 +120,9 @@ struct AppShell: View {
         // pattern the command palette's own `onSelectPage` uses above.
         .onChange(of: alertsEngine.notificationClickSignal) { _ in
             selection = .alerts
+        }
+        .onChange(of: connectionWatcher.notificationClickSignal) { _ in
+            selection = .connectionHistory
         }
         // Same "external event sets `selection`" pattern as the two
         // `onChange`s above, for `CommandPaletteController
@@ -225,6 +232,8 @@ struct AppShell: View {
         case .connections: ConnectionsPage()
         case .networkUsage: NetworkUsagePage()
         case .networkMonitor: NetworkMonitorPage()
+        case .connectionHistory: ConnectionHistoryPage()
+        case .connectionRules: ConnectionRulesPage()
         case .usbPorts: USBPortsPage()
         case .installedApps: InstalledAppsPage()
         case .diskSpace: DiskSpacePage()

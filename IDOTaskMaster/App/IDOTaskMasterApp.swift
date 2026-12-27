@@ -43,6 +43,7 @@ struct IDOTaskMasterApp: App {
                 .environmentObject(appDelegate.commandPalette)
                 .environmentObject(appDelegate.networkTraffic)
                 .environmentObject(appDelegate.networkMonitor)
+                .environmentObject(appDelegate.connectionWatcher)
                 // `HistoryStore` is an `actor`, not an `ObservableObject`,
                 // so it rides the plain environment (see
                 // `EnvironmentValues.historyStore` in `Pages/HistoryPage.swift`)

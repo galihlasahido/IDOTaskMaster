@@ -37,6 +37,20 @@ final class ConnectionTrackerTests: XCTestCase {
         XCTAssertEqual(opened.map(\.isInbound), [true, false])
         XCTAssertEqual(scan.outboundSockets.map(\.descriptor), [5])
     }
+
+    func testNewOutboundHosts() {
+        var known = KnownOutboundHosts()
+        let a = socket(3, remote: "198.51.100.1"), b = socket(4, remote: "198.51.100.2"), c = socket(5, remote: "198.51.100.3")
+        XCTAssertEqual(known.newHosts(in: catalog(a)), [], "not seeded yet")
+        known.seed(with: catalog(a), remembered: ["198.51.100.3"])
+        XCTAssertEqual(known.newHosts(in: catalog(a, b, c)), [b])
+        XCTAssertEqual(known.newHosts(in: catalog()), [])
+        XCTAssertEqual(known.newHosts(in: catalog(a, b)), [], "reconnecting is not new")
+        let listener = socket(6, remote: nil, local: 22, state: .listen)
+        XCTAssertEqual(known.newHosts(in: catalog(listener, socket(7, remote: "198.51.100.9", local: 22))), [], "inbound")
+        known.reset()
+        XCTAssertFalse(known.isSeeded)
+    }
 }
 
 final class ConnectionHistoryStoreTests: XCTestCase {
@@ -102,6 +116,17 @@ final class ConnectionHistoryStoreTests: XCTestCase {
         ])
         let totals = try await store.totals(since: now.addingTimeInterval(-7 * 86_400))
         XCTAssertEqual(totals, .init(matched: 3, flagged: 2, unmatched: 1, byRule: [allow: 1, block: 2]))
+    }
+
+    func testReadingCreatesNoFile() async throws {
+        let isEmpty = try await store.isEmpty()
+        XCTAssertTrue(isEmpty)
+        let records = try await store.records(since: .distantPast)
+        XCTAssertEqual(records, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try await store.record([entry("198.51.100.1")])
+        let isStillEmpty = try await store.isEmpty()
+        XCTAssertFalse(isStillEmpty)
     }
 
     func testPruneAndClear() async throws {

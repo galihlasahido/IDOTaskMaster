@@ -563,6 +563,13 @@ actor ConnectionsProvider: Provider {
         var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         if ini.insi_vflag & UInt8(INI_IPV6) != 0 {
             var addr6 = local ? ini.insi_laddr.ina_6 : ini.insi_faddr.ina_6
+            // The kernel keeps the interface index inside link-local
+            // addresses (`fe80:e::1`); it isn't part of the address.
+            withUnsafeMutableBytes(of: &addr6) { bytes in
+                guard bytes[0] == 0xFE, bytes[1] & 0xC0 == 0x80 else { return }
+                bytes[2] = 0
+                bytes[3] = 0
+            }
             guard inet_ntop(AF_INET6, &addr6, &buffer, socklen_t(buffer.count)) != nil else { return nil }
             return String(cString: buffer)
         }
@@ -611,6 +618,11 @@ actor ConnectionsProvider: Provider {
     /// shared by both the native and `lsof` paths. `nil` only when there's
     /// no address to classify at all (an `ipVersion`-less reading, or the
     /// `lsof` fallback's text couldn't be parsed as an endpoint).
+    /// The same classification for an address on its own.
+    static func exposure(ofAddress address: String) -> SocketExposure? {
+        classifyExposure(address: address, ipVersion: address.contains(":") ? .v6 : .v4)
+    }
+
     private static func classifyExposure(address: String?, ipVersion: SocketIPVersion?) -> SocketExposure? {
         guard let address, let ipVersion else { return nil }
         switch ipVersion {

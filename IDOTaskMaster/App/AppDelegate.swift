@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// page and back — not auto-started here, same "waits for explicit
     /// opt-in" rule. See that type's own doc comment.
     let networkMonitor = NetworkMonitorViewModel()
+    let connectionWatcher = ConnectionWatcher()
     /// Backs Settings ▸ Updates' "Check for Updates Now" button and "Check
     /// for Updates on Launch" toggle (`Core/UpdateChecker.swift`). Owned
     /// here, alongside `networkMonitor`, so a launch-time check has
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// explicit opt-in" treatment those other two document.
     let updateChecker = UpdateChecker()
 
+    private var newConnectionPanel: NewConnectionPanelController?
     private var shortcut: GlobalShortcutManager?
     private var cancellables = Set<AnyCancellable>()
 
@@ -114,7 +116,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // as `menuBarStatus`/`dockIconRenderer` above — rules must keep
         // evaluating (and notifications keep firing) whether or not the
         // Alerts page, or any window at all, is currently open.
+        // Hosts recorded on earlier days aren't new to the alert rule either.
+        alertsEngine.loadKnownOutboundHosts = { [connectionWatcher] in
+            guard connectionWatcher.isRecording else { return [] }
+            return (try? await connectionWatcher.store.knownOutboundAddresses()) ?? []
+        }
         alertsEngine.start()
+        // Does nothing unless the user turned recording on earlier.
+        connectionWatcher.resume()
+        newConnectionPanel = NewConnectionPanelController(watcher: connectionWatcher)
+        newConnectionPanel?.start()
         // Registers this delegate before any rule could possibly fire —
         // without one, `UNUserNotificationCenter` has nothing to call
         // when the user clicks a posted notification, which is why
@@ -244,7 +255,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                 NSApp.activate(ignoringOtherApps: true)
                 windowController.show()
-                alertsEngine.handleNotificationClicked()
+                if response.notification.request.content.categoryIdentifier == ConnectionWatcher.notificationCategory {
+                    connectionWatcher.handleNotificationClicked()
+                } else {
+                    alertsEngine.handleNotificationClicked()
+                }
             }
             completionHandler()
         }

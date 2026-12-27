@@ -83,6 +83,7 @@ targets:
       - path: IDOTaskMaster/Core/Connections
       - path: IDOTaskMaster/Core/ProviderProtocol.swift
       - path: IDOTaskMaster/Providers/ConnectionsProvider.swift
+      - path: IDOTaskMaster/Providers/AppIdentityResolver.swift
     settings:
       base:
         SWIFT_VERSION: "5.0"

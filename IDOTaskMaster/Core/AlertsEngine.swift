@@ -55,6 +55,9 @@ final class AlertsEngine: ObservableObject {
     /// every pid's fd table (or shells out to `lsof`), the same cost
     /// `ConnectionsPage`'s own view model avoids paying every tick.
     private static let connectionsPollSeconds: UInt64 = 20
+    /// Old enough to reuse a scan `ConnectionsFeed` just made for someone
+    /// else, new enough that two polls never read the same one.
+    private static let connectionsMaxAge: TimeInterval = 10
 
     /// The user's rule set, persisted to `UserDefaults` on every change
     /// (`didSet`, matching `SettingsStore`'s own persist-on-set
@@ -99,7 +102,6 @@ final class AlertsEngine: ObservableObject {
 
     private let defaults: UserDefaults
     private let sampler: Sampler
-    private let connectionsProvider = ConnectionsProvider()
     private var hasStarted = false
     private var sampleStreamTask: Task<Void, Never>?
     private var connectionsPollTask: Task<Void, Never>?
@@ -118,11 +120,11 @@ final class AlertsEngine: ObservableObject {
     /// fires (every port already open when the app launched isn't "new");
     /// see `evaluateNewPublicListeningPort`.
     private var knownPublicListenKeys: Set<String>?
-    /// Every remote IP this Mac has been seen connecting *out* to, as of
-    /// the most recent connections poll — the outbound counterpart of
-    /// `knownPublicListenKeys`, same "`nil` until first poll, which only
-    /// seeds it" rule; see `evaluateNewOutboundHost`.
-    private var knownOutboundHosts: Set<String>?
+    /// Seeded by the first poll after the rule is turned on; see
+    /// `evaluateNewOutboundHost`.
+    private var knownOutboundHosts = KnownOutboundHosts()
+    /// Set by `AppDelegate`: the hosts in the recorded connection history.
+    var loadKnownOutboundHosts: (() async -> Set<String>)?
 
     /// - Parameter defaults: The `UserDefaults` suite rules are persisted
     ///   to/loaded from. Defaults to `.standard`; tests should pass an
@@ -167,6 +169,10 @@ final class AlertsEngine: ObservableObject {
                 guard let self else { return }
                 if self.hasEnabledConnectionsPollRule {
                     await self.pollConnections()
+                }
+                if !self.rules.contains(where: { $0.isEnabled && $0.kind == .newOutboundHost }) {
+                    // Seed afresh if the rule is turned on again later.
+                    self.knownOutboundHosts.reset()
                 }
                 try? await Task.sleep(nanoseconds: Self.connectionsPollSeconds * 1_000_000_000)
             }
@@ -343,7 +349,7 @@ final class AlertsEngine: ObservableObject {
     /// one walk of every process's fd table per poll, not two.
     private func pollConnections() async {
         do {
-            let catalog = try await connectionsProvider.sample()
+            let catalog = try await ConnectionsFeed.shared.catalog(maxAge: Self.connectionsMaxAge)
             lastConnectionsPollAt = Date()
             lastConnectionsPollError = nil
 
@@ -351,7 +357,7 @@ final class AlertsEngine: ObservableObject {
                 evaluateNewPublicListeningPort(catalog: catalog)
             }
             if rules.contains(where: { $0.isEnabled && $0.kind == .newOutboundHost }) {
-                evaluateNewOutboundHost(catalog: catalog)
+                await evaluateNewOutboundHost(catalog: catalog)
             }
         } catch {
             lastConnectionsPollError = error.localizedDescription
@@ -395,34 +401,20 @@ final class AlertsEngine: ObservableObject {
         "\(socket.transport.rawValue):\(socket.localPort ?? 0)"
     }
 
-    /// Diffs this poll's outbound remote hosts (any socket with a
-    /// `remoteAddress`, not just internet-exposed/listening ones — this
-    /// rule is about connections *this Mac initiates*, the opposite
-    /// direction from `evaluateNewPublicListeningPort`'s own inbound
-    /// check) against `knownOutboundHosts` from the previous poll. Same
-    /// "first poll only seeds the baseline, never fires" rule as the
-    /// listening-port check. Keyed by remote IP alone (not IP+port+pid):
-    /// the alert is "this Mac has never talked to this host before," not
-    /// "this exact socket is new," which is what a user actually wants
-    /// from a security-awareness rule like this one — must be turned on
-    /// explicitly like every other rule (`AlertsEngine.defaultRules`
-    /// seeds it disabled), since a freshly-enabled rule's first poll is
-    /// establishing a baseline from whatever's already connected, not a
-    /// signal that all of it is suspicious.
-    private func evaluateNewOutboundHost(catalog: ConnectionsCatalog) {
-        var currentByIP: [String: ConnectionSocket] = [:]
-        for socket in catalog.sockets {
-            guard let ip = socket.remoteAddress else { continue }
-            currentByIP[ip] = socket
+    /// Fires for remote hosts this Mac hasn't connected out to before,
+    /// keyed by IP alone. Hosts are remembered rather than compared with
+    /// the previous poll only, so reconnecting to a known one stays quiet.
+    /// The first poll just seeds the set: what is already connected when a
+    /// rule is turned on isn't news.
+    private func evaluateNewOutboundHost(catalog: ConnectionsCatalog) async {
+        guard knownOutboundHosts.isSeeded else {
+            let remembered = await loadKnownOutboundHosts?() ?? []
+            knownOutboundHosts.seed(with: catalog, remembered: remembered)
+            return
         }
-        defer { knownOutboundHosts = Set(currentByIP.keys) }
+        let newSockets = knownOutboundHosts.newHosts(in: catalog)
+        guard !newSockets.isEmpty else { return }
 
-        guard let known = knownOutboundHosts else { return }
-        let newIPs = Set(currentByIP.keys).subtracting(known)
-        guard !newIPs.isEmpty else { return }
-
-        let newSockets = newIPs.compactMap { currentByIP[$0] }
-            .sorted { ($0.processName ?? "") < ($1.processName ?? "") }
         let message = newOutboundHostMessage(for: newSockets)
         let now = Date()
         for rule in rules where rule.isEnabled && rule.kind == .newOutboundHost {

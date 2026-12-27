@@ -31,6 +31,11 @@ actor HostnameResolver {
         cache[ip] ?? nil
     }
 
+    /// Whether a lookup has finished, with or without finding a name.
+    func isSettled(_ ip: String) -> Bool {
+        cache[ip] != nil
+    }
+
     /// Starts a background resolution for `ip` unless it's already
     /// cached or already in flight. Fire-and-forget: a caller polling on
     /// its own cadence (like `NetworkMonitorViewModel`) just re-reads

@@ -139,7 +139,7 @@ actor ConnectionHistoryStore {
     }
 
     func prune(now: Date = Date()) throws {
-        try open()
+        guard try openExisting() else { return }
         let cutoff = now.addingTimeInterval(-Self.retention).timeIntervalSince1970
         try run("DELETE FROM connection_hours WHERE hour < ?", [.real(cutoff)])
         try run("DELETE FROM rule_hours WHERE hour < ?", [.real(cutoff)])
@@ -147,7 +147,7 @@ actor ConnectionHistoryStore {
     }
 
     func clear() throws {
-        try open()
+        guard try openExisting() else { return }
         for table in ["connection_hours", "rule_hours", "connections", "meta"] {
             try run("DELETE FROM \(table)")
         }
@@ -156,8 +156,14 @@ actor ConnectionHistoryStore {
 
     // MARK: - Reading
 
+    /// Whether anything is recorded, in any period.
+    func isEmpty() throws -> Bool {
+        guard try openExisting() else { return true }
+        return try query("SELECT 1 FROM connections LIMIT 1") { _ in true }.isEmpty
+    }
+
     func records(since start: Date, now: Date = Date(), limit: Int = 2_000) throws -> [ConnectionRecord] {
-        try open()
+        guard try openExisting() else { return [] }
         let since = try query("SELECT value FROM meta WHERE key = 'since'") { sqlite3_column_double($0, 0) }.first ?? 0
         let from = start.timeIntervalSince1970
         return try query("""
@@ -190,7 +196,7 @@ actor ConnectionHistoryStore {
 
     /// Hourly counts, oldest first. Hours with nothing are absent.
     func hourlyCounts(since start: Date) throws -> [Bucket] {
-        try open()
+        guard try openExisting() else { return [] }
         return try query(
             "SELECT hour, SUM(opened), SUM(flagged) FROM connection_hours WHERE hour >= ? GROUP BY hour ORDER BY hour",
             [.int(Self.hour(start.timeIntervalSince1970))]
@@ -203,8 +209,8 @@ actor ConnectionHistoryStore {
     }
 
     func totals(since start: Date) throws -> Totals {
-        try open()
         var totals = Totals()
+        guard try openExisting() else { return totals }
         let rows = try query(
             "SELECT rule_id, action, SUM(hits) FROM rule_hours WHERE hour >= ? GROUP BY rule_id, action",
             [.int(Self.hour(start.timeIntervalSince1970))]
@@ -220,7 +226,7 @@ actor ConnectionHistoryStore {
 
     /// Every remote address this Mac has opened a connection to.
     func knownOutboundAddresses() throws -> Set<String> {
-        try open()
+        guard try openExisting() else { return [] }
         return Set(try query("SELECT DISTINCT address FROM connections WHERE inbound = 0") { Self.text($0, 0) ?? "" })
     }
 
@@ -236,8 +242,15 @@ actor ConnectionHistoryStore {
         sqlite3_column_text(row, column).map { String(cString: $0) }
     }
 
-    /// Opened on first use, so nothing is created on disk for someone who
-    /// never turns recording on.
+    /// `false` when nothing was ever recorded, so that looking at an empty
+    /// history doesn't create a file.
+    private func openExisting() throws -> Bool {
+        guard db != nil || FileManager.default.fileExists(atPath: url.path) else { return false }
+        try open()
+        return true
+    }
+
+    /// Creates the file on the first write.
     private func open() throws {
         guard db == nil else { return }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -609,9 +609,7 @@ final class NetworkMonitorViewModel: ObservableObject {
     /// merge.
     private var groupsByPID: [pid_t: MonitorGroup] = [:]
 
-    private let provider = ConnectionsProvider()
     private var pollTask: Task<Void, Never>?
-    private static let pollInterval: TimeInterval = 3.0
 
     func hostname(forIP ip: String) -> String? {
         hostnamesByIP[ip]
@@ -636,27 +634,22 @@ final class NetworkMonitorViewModel: ObservableObject {
     func start() {
         guard pollTask == nil else { return }
         isWatching = true
-        let provider = provider
         pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    let result = try await provider.sample()
-                    guard let self, !Task.isCancelled else { return }
+            for await scan in ConnectionsFeed.shared.stream() {
+                guard let self, !Task.isCancelled else { return }
+                self.hasReceivedFirstSample = true
+                switch scan {
+                case .success(let result):
                     self.unavailableReason = nil
-                    self.hasReceivedFirstSample = true
                     self.merge(result)
                     let ips = Set(result.sockets.compactMap(\.remoteAddress))
                     await self.refreshHostnames(for: ips)
                     if self.isCountryLookupEnabled {
                         await self.refreshCountries(for: ips)
                     }
-                } catch {
-                    guard let self, !Task.isCancelled else { return }
+                case .failure(let error):
                     self.unavailableReason = error.localizedDescription
-                    self.hasReceivedFirstSample = true
                 }
-                guard !Task.isCancelled else { return }
-                try? await Task.sleep(nanoseconds: UInt64(Self.pollInterval * 1_000_000_000))
             }
         }
     }

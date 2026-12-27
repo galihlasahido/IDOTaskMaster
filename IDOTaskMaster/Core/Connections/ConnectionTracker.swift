@@ -87,3 +87,32 @@ extension ConnectionSocket {
         return listeningTCPPorts.contains(localPort)
     }
 }
+
+/// The remote addresses this Mac is known to have connected out to, for the
+/// New Outbound Host alert.
+struct KnownOutboundHosts {
+    private var addresses: Set<String>?
+
+    var isSeeded: Bool { addresses != nil }
+
+    /// Takes what is already connected, and `remembered`, as known.
+    mutating func seed(with catalog: ConnectionsCatalog, remembered: Set<String>) {
+        addresses = remembered.union(catalog.outboundSockets.compactMap(\.remoteAddress))
+    }
+
+    /// Forgets everything, so the next scan seeds again.
+    mutating func reset() {
+        addresses = nil
+    }
+
+    /// One socket per address not seen before, sorted by address. Each is
+    /// reported once: a host stays known after its connections close.
+    mutating func newHosts(in catalog: ConnectionsCatalog) -> [ConnectionSocket] {
+        guard var known = addresses else { return [] }
+        let new = catalog.outboundSockets
+            .filter { socket in socket.remoteAddress.map { known.insert($0).inserted } ?? false }
+            .sorted { ($0.remoteAddress ?? "") < ($1.remoteAddress ?? "") }
+        addresses = known
+        return new
+    }
+}
