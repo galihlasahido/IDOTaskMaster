@@ -97,6 +97,8 @@ private struct NewConnectionForm: View {
     @State private var scope = Scope.hosts
     @State private var duration = Duration.always
     @State private var isConfirmingQuit = false
+    /// What the confirmation names, so that is exactly what gets quit.
+    @State private var quitting: [AppIdentityResolver.Process] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -131,7 +133,11 @@ private struct NewConnectionForm: View {
             }
             HStack {
                 Menu("More") {
-                    Button("Quit \(prompt.app.name)\u{2026}") { isConfirmingQuit = true }
+                    Button("Quit \(prompt.app.name)\u{2026}") {
+                        quitting = running
+                        isConfirmingQuit = true
+                    }
+                    .disabled(running.isEmpty)
                     Button("Stop Asking About New Hosts") { watcher.asksAboutNewHosts = false }
                 }
                 .fixedSize()
@@ -146,7 +152,7 @@ private struct NewConnectionForm: View {
         }
         .padding(18)
         .frame(width: 440)
-        .confirmationDialog("Quit \u{201C}\(prompt.app.name)\u{201D}?", isPresented: $isConfirmingQuit) {
+        .confirmationDialog(quitTitle, isPresented: $isConfirmingQuit) {
             Button("Quit", role: .destructive, action: quit)
         } message: {
             Text("Unsaved changes in it may be lost.")
@@ -180,7 +186,10 @@ private struct NewConnectionForm: View {
         let lifetime: ConnectionRule.Lifetime
         switch duration {
         case .always: lifetime = .forever
-        case .untilQuit: lifetime = .whileRunning(pid: owner.pid, startedAt: owner.startedAt)
+        case .untilQuit:
+            // With several, the one that connected last.
+            let process = running.last ?? prompt.processes[prompt.processes.count - 1]
+            lifetime = .whileRunning(pid: process.pid, startedAt: process.startedAt)
         case .fiveMinutes: lifetime = .until(Date().addingTimeInterval(300))
         }
         watcher.answer(prompt, with: hostMatches.map {
@@ -190,18 +199,26 @@ private struct NewConnectionForm: View {
 
     /// The app itself where there is one, not the helper that connected:
     /// quitting a helper only makes the app start another.
-    private var owner: AppIdentityResolver.Process {
-        guard let path = prompt.app.path,
-              let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == path }),
-              let startedAt = AppIdentityResolver.startTime(of: app.processIdentifier)
-        else { return prompt.process }
-        return AppIdentityResolver.Process(pid: app.processIdentifier, startedAt: startedAt)
+    private var running: [AppIdentityResolver.Process] {
+        if let path = prompt.app.path,
+           let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == path }),
+           let startedAt = AppIdentityResolver.startTime(of: app.processIdentifier) {
+            return [AppIdentityResolver.Process(pid: app.processIdentifier, startedAt: startedAt)]
+        }
+        return prompt.processes.filter(isRunning)
+    }
+
+    /// Compares start times because the pid may have been reused.
+    private func isRunning(_ process: AppIdentityResolver.Process) -> Bool {
+        AppIdentityResolver.startTime(of: process.pid) == process.startedAt
+    }
+
+    private var quitTitle: String {
+        quitting.count > 1 ? "Quit \(quitting.count) \(prompt.app.name) processes?" : "Quit \u{201C}\(prompt.app.name)\u{201D}?"
     }
 
     private func quit() {
-        let process = owner
-        // The pid may have been reused while the question was on screen.
-        if AppIdentityResolver.startTime(of: process.pid) == process.startedAt {
+        for process in quitting where isRunning(process) {
             ProcessActions.quit(pid: process.pid)
         }
         watcher.dismiss(prompt)

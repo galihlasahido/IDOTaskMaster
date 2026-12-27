@@ -7,7 +7,9 @@ import UserNotifications
 struct NewConnectionPrompt: Identifiable, Equatable {
     let id = UUID()
     let app: AppIdentity
-    let process: AppIdentityResolver.Process
+    /// Every process of the app that made one of `connections`. Command
+    /// line tools often run several at once.
+    var processes: [AppIdentityResolver.Process]
     var connections: [ObservedConnection]
     let seenAt: Date
 }
@@ -284,8 +286,9 @@ final class ConnectionWatcher: ObservableObject {
             if !prompts[index].connections.contains(where: { $0.address == connection.address }) {
                 prompts[index].connections.append(connection)
             }
+            if !prompts[index].processes.contains(process) { prompts[index].processes.append(process) }
         } else {
-            prompts.append(NewConnectionPrompt(app: app, process: process, connections: [connection], seenAt: seenAt))
+            prompts.append(NewConnectionPrompt(app: app, processes: [process], connections: [connection], seenAt: seenAt))
         }
     }
 
