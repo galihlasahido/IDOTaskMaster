@@ -38,6 +38,11 @@ no IPC. Providers that can't read a metric say **"Unavailable"** instead of gues
 - **Network Monitor** — a persistent outbound-connection log: which apps talked to which
   hosts and when, with app icons, opt-in per-host country lookup, and a New Outbound Host
   alert rule.
+- **Connection History** — which apps connected to which hosts over the last 30 days. Off
+  until you turn it on; the log stays on your Mac.
+- **Connection Rules** — Allow/Block rules by app, host, port and protocol, with a tester
+  that shows which rule wins, temporary rules, and an optional prompt when an app reaches a
+  new host. Rules only watch: Block flags a connection, it doesn't stop it.
 - **USB & Ports** — every physical USB-C/MagSafe port with live volts/amps/watts, the
   attached cable's e-marker identity, the negotiated link speed with a
   cable-vs-device diagnosis, port health (liquid detection, fault counters), the USB
