@@ -143,6 +143,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
 
+        // Drives `Sampler.shared` (every window-open live view) from the
+        // Update Speed preference. No `dropFirst()`: the first emission is
+        // the persisted value, which nothing else has applied yet. The task
+        // reads `settings` rather than a captured value so that rapid
+        // changes always settle on the latest one. The menu bar, alerts and
+        // history samplers keep their own fixed background rates.
+        settings.$updateSpeed
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    await Sampler.shared.setInterval(self.settings.updateSpeed.samplerInterval)
+                }
+            }
+            .store(in: &cancellables)
+
         settings.$globalShortcutEnabled
             .dropFirst() // current value already applied just above
             .receive(on: DispatchQueue.main)

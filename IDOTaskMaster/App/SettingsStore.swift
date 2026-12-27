@@ -150,16 +150,12 @@ final class SettingsStore: ObservableObject {
     }
 
     /// The current update-speed preference. Setting this immediately
-    /// persists to `UserDefaults`. It does not yet retune any of the
-    /// `Sampler` instances now running (`SummaryViewModel`,
-    /// `PerformanceViewModel`, `AppShellStatusModel`, each fixed at
-    /// `Sampler.Interval.normal`/`.slow` today) — no owner observes this
-    /// property yet and calls `Sampler.setInterval(_:)` with
-    /// `samplerInterval` when it changes, the same way the View menu's
-    /// ⌘-1/2/3 commands and the Settings window are expected to write
-    /// through this property rather than to `Sampler` directly. Wiring
-    /// that observation up is separate follow-up work, not part of this
-    /// property's own contract.
+    /// persists to `UserDefaults`, and `AppDelegate` observes it to retune
+    /// `Sampler.shared`, the instance behind every window-open live view.
+    /// The View menu's ⌘-1/2/3 commands and the Settings window write
+    /// through this property rather than to `Sampler` directly. The menu
+    /// bar, alerts and history samplers deliberately keep their own fixed
+    /// background rates.
     @Published var updateSpeed: UpdateSpeed {
         didSet {
             guard updateSpeed != oldValue else { return }

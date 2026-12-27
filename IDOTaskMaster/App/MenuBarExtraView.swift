@@ -53,9 +53,7 @@ import SwiftUI
 /// stop it.
 ///
 /// Fixed at `Sampler.Interval.slow` (1/sec) rather than following
-/// `SettingsStore.updateSpeed` like the View menu's ⌘-1/2/3 commands are
-/// meant to (that wiring is still a TODO for every `Sampler` in the app —
-/// see `SettingsStore.updateSpeed`'s own doc comment): this one runs for
+/// `SettingsStore.updateSpeed` the way `Sampler.shared` does: this one runs for
 /// the app's entire lifetime, including whenever the main window is
 /// closed, so it should default to the cheapest rate that still reads as
 /// "live" for a glanceable menu bar number — PLAN.md §2's "lowest idle
