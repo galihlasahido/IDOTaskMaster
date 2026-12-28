@@ -54,6 +54,8 @@ final class ConnectionWatcher: ObservableObject {
     private var task: Task<Void, Never>?
     private var tracker = ConnectionTracker()
     private var waiting: [Waiting] = []
+    /// Tells lookups begun before a pause that their result is unwanted.
+    private var session = 0
     private var lastNotified: [UUID: Date] = [:]
     private var lastPruned = Date.distantPast
 
@@ -106,6 +108,7 @@ final class ConnectionWatcher: ObservableObject {
         } else {
             task?.cancel()
             task = nil
+            session += 1
             waiting = []
             prompts = []
             recordingError = nil
@@ -142,18 +145,16 @@ final class ConnectionWatcher: ObservableObject {
 
     private func process(_ catalog: ConnectionsCatalog, isFirstScan: Bool) async {
         for connection in tracker.ingest(catalog) {
-            let known = await resolver.identity(of: connection.pid)
-            // Without a running process there is nothing to identify it by.
-            guard let app = known?.app ?? connection.processName.map({
-                AppIdentity(key: "name:\($0)", name: $0, trust: .unverified, path: nil)
-            }) else { continue }
             if !connection.isLocalNetwork { await HostnameResolver.shared.resolve(connection.address) }
-            waiting.append(Waiting(connection: connection, app: app, process: known?.process, wasAlreadyOpen: isFirstScan))
+            identify(connection, wasAlreadyOpen: isFirstScan)
         }
 
+        // Lookups that finish from here on add to `waiting` for the next scan.
+        let identified = waiting
+        waiting = []
         var ready: [(Waiting, String?)] = []
         var stillWaiting: [Waiting] = []
-        for item in waiting {
+        for item in identified {
             let address = item.connection.address
             let isSettled = await HostnameResolver.shared.isSettled(address)
             if isSettled || item.connection.isLocalNetwork || Date().timeIntervalSince(item.connection.seenAt) > Self.nameLookupTimeout {
@@ -164,10 +165,23 @@ final class ConnectionWatcher: ObservableObject {
         }
         // Recording may have been turned off during the lookups above.
         guard isRecording, !Task.isCancelled else { return }
-        waiting = stillWaiting
+        waiting = stillWaiting + waiting
         removeExpiredRules()
         await record(ready)
         await pruneIfNeeded()
+    }
+
+    /// Doesn't hold up the scan: macOS can block the lookup of a single app
+    /// until the user answers a permission request.
+    private func identify(_ connection: OpenedConnection, wasAlreadyOpen: Bool) {
+        Task { [session] in
+            let known = await resolver.identity(of: connection.pid)
+            // Without a running process there is nothing to identify it by.
+            guard session == self.session, let app = known?.app ?? connection.processName.map({
+                AppIdentity(key: "name:\($0)", name: $0, trust: .unverified, path: nil)
+            }) else { return }
+            waiting.append(Waiting(connection: connection, app: app, process: known?.process, wasAlreadyOpen: wasAlreadyOpen))
+        }
     }
 
     private func record(_ ready: [(Waiting, String?)]) async {

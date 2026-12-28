@@ -20,4 +20,21 @@ final class AppIdentityTests: XCTestCase {
         let missing = await AppIdentityResolver().identity(of: 99_999_999)
         XCTAssertNil(missing)
     }
+
+    func testAStuckLookupDoesNotHoldUpOthers() async {
+        let app = AppIdentity(key: "TEAM/a", name: "A", trust: .developer, path: nil)
+        let stuck = getppid()
+        let release = DispatchSemaphore(value: 0)
+        let resolver = AppIdentityResolver { pid in
+            if pid == stuck { release.wait() }
+            return app
+        }
+        let waiting = Task { await resolver.identity(of: stuck)?.app }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let other = await resolver.identity(of: getpid())
+        XCTAssertEqual(other?.app, app)
+        release.signal()
+        let answered = await waiting.value
+        XCTAssertEqual(answered, app)
+    }
 }

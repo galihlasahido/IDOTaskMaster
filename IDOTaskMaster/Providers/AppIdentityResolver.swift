@@ -14,17 +14,39 @@ actor AppIdentityResolver {
 
     /// Keyed by start time as well as pid, because pids are reused.
     private var cache: [Process: AppIdentity] = [:]
+    private var reading: [Process: Task<AppIdentity?, Never>] = [:]
+    private let read: @Sendable (pid_t) -> AppIdentity?
 
-    /// `nil` once the process has exited.
-    func identity(of pid: pid_t) -> (process: Process, app: AppIdentity)? {
+    init(read: @escaping @Sendable (pid_t) -> AppIdentity? = { AppIdentityResolver.read(pid: $0) }) {
+        self.read = read
+    }
+
+    /// `nil` once the process has exited. Can take as long as the user does:
+    /// for an app on an external disk or in a protected folder, macOS may
+    /// first ask them for permission. Other lookups don't wait for it.
+    func identity(of pid: pid_t) async -> (process: Process, app: AppIdentity)? {
         guard let startedAt = Self.startTime(of: pid) else { return nil }
         let process = Process(pid: pid, startedAt: startedAt)
         if let known = cache[process] { return (process, known) }
-        guard let app = Self.read(pid: pid) else { return nil }
+        guard let app = await reading(process).value else { return nil }
         // A process can exec another program in the moment between fork and
         // exec, so don't settle on what a brand new one looks like.
         if Date().timeIntervalSince(startedAt) > 2 { cache[process] = app }
         return (process, app)
+    }
+
+    private func reading(_ process: Process) -> Task<AppIdentity?, Never> {
+        if let current = reading[process] { return current }
+        let task = Task { [read] in
+            // On a thread of its own, since it can block.
+            let app = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: read(process.pid)) }
+            }
+            reading[process] = nil
+            return app
+        }
+        reading[process] = task
+        return task
     }
 
     /// Forgets processes that have exited.
